@@ -358,3 +358,50 @@ class TestHandleMessageUsesAuthenticatedRead:
         event = adapter.handle_message.call_args[0][0]
         assert event.media_urls == ["/tmp/img_from_read.png"]
         assert event.media_types == ["image/png"]
+
+    @pytest.mark.asyncio
+    async def test_html_attachment_is_cached_and_text_injected(self, monkeypatch):
+        """HTML attachments are treated as text documents, not skipped."""
+        adapter = _make_adapter()
+        adapter._client = SimpleNamespace(user=SimpleNamespace(id=999))
+        adapter.handle_message = AsyncMock()
+
+        html_bytes = b"<html><body><h1>Reference Layout</h1></body></html>"
+        att = SimpleNamespace(
+            url="https://cdn.discordapp.com/attachments/fake/reference.html",
+            filename="reference.html",
+            content_type="text/html; charset=utf-8",
+            size=len(html_bytes),
+            read=AsyncMock(return_value=html_bytes),
+        )
+
+        from datetime import datetime, timezone
+
+        class _FakeDMChannel:
+            id = 100
+            name = "dm"
+
+        monkeypatch.setattr(
+            "gateway.platforms.discord.discord.DMChannel",
+            _FakeDMChannel,
+        )
+        chan = _FakeDMChannel()
+        msg = SimpleNamespace(
+            id=2,
+            content="요런 느낌으로",
+            attachments=[att],
+            mentions=[],
+            reference=None,
+            created_at=datetime.now(timezone.utc),
+            channel=chan,
+            author=SimpleNamespace(id=42, display_name="U", name="U"),
+        )
+
+        await adapter._handle_message(msg)
+
+        event = adapter.handle_message.call_args[0][0]
+        assert event.message_type.name == "DOCUMENT"
+        assert event.media_types == ["text/html"]
+        assert event.media_urls and event.media_urls[0].endswith("reference.html")
+        assert "[Content of reference.html]" in event.text
+        assert "Reference Layout" in event.text

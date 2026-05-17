@@ -4513,8 +4513,14 @@ class DiscordAdapter(BasePlatformAdapter):
         if not is_thread and not isinstance(message.channel, discord.DMChannel):
             no_thread_channels_raw = os.getenv("DISCORD_NO_THREAD_CHANNELS", "")
             no_thread_channels = {ch.strip() for ch in no_thread_channels_raw.split(",") if ch.strip()}
-            skip_thread = bool(channel_ids & no_thread_channels) or is_free_channel
             auto_thread = os.getenv("DISCORD_AUTO_THREAD", "true").lower() in {"true", "1", "yes"}
+            # Historically free-response channels skipped auto-threading so a
+            # bot could reply directly in high-volume shared channels. For
+            # workspace-style Discord channels, however, users often want both:
+            # no @mention requirement AND per-message thread isolation. Keep
+            # the old behaviour available via DISCORD_AUTO_THREAD_FREE_RESPONSE=false.
+            auto_thread_free_response = os.getenv("DISCORD_AUTO_THREAD_FREE_RESPONSE", "true").lower() in {"true", "1", "yes"}
+            skip_thread = bool(channel_ids & no_thread_channels) or (is_free_channel and not auto_thread_free_response)
             is_reply_message = getattr(message, "type", None) == discord.MessageType.reply
             if auto_thread and not skip_thread and not is_voice_linked_channel and not is_reply_message:
                 thread = await self._auto_create_thread(message)
@@ -4679,7 +4685,7 @@ class DiscordAdapter(BasePlatformAdapter):
                             )
                             # Inject text content for plain-text documents (capped at 100 KB)
                             MAX_TEXT_INJECT_BYTES = 100 * 1024
-                            if in_allowlist and ext in {".md", ".txt", ".log"} and len(raw_bytes) <= MAX_TEXT_INJECT_BYTES:
+                            if in_allowlist and ext in {".md", ".txt", ".log", ".html", ".htm"} and len(raw_bytes) <= MAX_TEXT_INJECT_BYTES:
                                 try:
                                     text_content = raw_bytes.decode("utf-8")
                                     display_name = att.filename or f"document{ext}"
